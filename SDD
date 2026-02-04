@@ -1,0 +1,335 @@
+# Software-Driven Development Document (SDD)
+## Engineering Labor Quote Escalation Model (Excel)
+
+**Version:** 1.1  
+**Date:** 2026-02-04  
+**Prepared by:** M365 Copilot (Consulting Support)
+
+---
+
+## 1) Purpose
+Design and implement an Excel-based quoting workbook that prices **labor-only** on-site engineering time using **CPI-type, year-over-year compounded escalation**. The workbook supports **scenario-based** escalation (Low / Medium / High) and produces totals suitable for manual entry into the ERP.
+
+---
+
+## 2) Scope
+### In Scope
+- Maintain **14 labor categories** (expandable later) with base rates.
+- Maintain escalation assumptions by **Scenario × Year**.
+- Apply **compound** escalation from a defined **BaseYear** to a **QuoteYear**.
+- Quote line entry with role selection + hours.
+- Summary totals (grand total and totals by year) for ERP entry.
+
+### Out of Scope
+- Non-labor costs (travel, per diem, materials, equipment).
+- Burden/overhead/profit markups.
+- PDF generation / document automation.
+- ERP integration or automated export.
+
+---
+
+## 3) Users & Roles
+- **Estimator (Primary User):** Enters quote lines (role + hours), selects scenario and quote year.
+- **Admin / Finance (Power User):** Maintains base rates and escalation assumptions; updates year range.
+- **Reviewer (Read-only):** Validates assumptions and totals.
+
+---
+
+## 4) Key Definitions
+- **BaseYear:** The year corresponding to the “today” rate basis (e.g., 2026). Rates in BaseYear are not escalated.
+- **QuoteYear:** The year the work will be performed/billed.
+- **Scenario:** One of `Low`, `Medium`, `High`, representing CPI assumption bands.
+- **EscPct:** Annual escalation percentage for a given Scenario and Year.
+- **Compound Escalation:** Multiplying annual factors year-over-year:
+
+\[
+EscFactor(QuoteYear) = \left(\prod_{y=BaseYear+1}^{QuoteYear} (1+EscPct_y)\right) - 1
+\]
+
+---
+
+## 5) Workbook Architecture
+### 5.1 Sheet Inventory
+- **README** — quick-start usage notes.
+- **Parameters** — global selectors (Scenario, BaseYear, DefaultQuoteYear).
+- **Roles** — 14 labor categories with base rates.
+- **Escalation** — Scenario × Year escalation assumptions.
+- **Quote_Input** — estimator-facing line entry and calculated results.
+- **Quote_Summary** — rollups for ERP entry.
+
+### 5.2 Data Objects (Excel Tables)
+- `tblRoles` — labor categories + base rates.
+- `tblEsc` — escalation assumptions.
+- `tblQuote` — quote line items.
+
+### 5.3 Named Ranges
+- `BaseYear` — single cell in **Parameters**.
+- `DefaultQuoteYear` — single cell in **Parameters**.
+- `Scenario` — single cell in **Parameters**.
+
+---
+
+## 6) Data Model
+### 6.1 `tblRoles` (Roles sheet)
+**Columns**
+- `RoleCode` (Text, unique key)
+- `RoleName` (Text)
+- `BaseRate` (Currency)
+- `UOM` (Text, default `hr`)
+- `Active` (TRUE/FALSE)
+- `Notes` (Text)
+
+**Constraints**
+- `RoleCode` must be unique.
+- `BaseRate` must be numeric and non-negative.
+
+### 6.2 `tblEsc` (Escalation sheet)
+**Columns**
+- `Scenario` (Text: Low/Medium/High)
+- `Year` (Number: 2026, 2027, …)
+- `EscPct` (Percent: e.g., 3.25%)
+- `Notes` (Text)
+
+**Constraints**
+- One row per `Scenario + Year`.
+- `Year` must be a **number** (not a date, not text).
+- `EscPct` stored as a true percent (e.g., 0.0325 formatted as 3.25%).
+
+### 6.3 `tblQuote` (Quote_Input sheet)
+**Columns**
+- `Line` (Number)
+- `RoleCode` (Text; dropdown)
+- `Hours` (Number)
+- `QuoteYear` (Number; defaults to `DefaultQuoteYear`)
+- `BaseRate` (Currency; lookup)
+- `EscFactor` (Percent; computed)
+- `EscRate` (Currency; computed)
+- `ExtendedCost` (Currency; computed)
+- `LineNotes` (Text)
+
+---
+
+## 7) Calculation Logic
+> **Design decision:** Only **Compound** escalation is implemented (Fixed method removed).
+
+### 7.1 BaseRate Lookup
+Place in `tblQuote[BaseRate]`:
+
+```excel
+=IFERROR(
+  XLOOKUP([@RoleCode], tblRoles[RoleCode], tblRoles[BaseRate], ""),
+"")
+```
+
+### 7.2 Compound EscFactor (Scenario-aware)
+Place in `tblQuote[EscFactor]`:
+
+```excel
+=LET(
+  yr, [@QuoteYear],
+  scn, Scenario,
+  yrs, tblEsc[Year],
+  pcts, tblEsc[EscPct],
+  factors,
+    FILTER(
+      pcts,
+      (tblEsc[Scenario]=scn) *
+      (yrs>BaseYear) *
+      (yrs<=yr)
+    ),
+  IF(yr<=BaseYear, 0, PRODUCT(1+factors)-1)
+)
+```
+
+**Expected behavior**
+- If `QuoteYear = BaseYear`, `EscFactor = 0%`.
+- If `QuoteYear = BaseYear + 3`, `EscFactor` compounds the next 3 annual CPI entries.
+- Changing `Scenario` in **Parameters** changes `EscFactor` and all downstream calculations.
+
+### 7.3 Escalated Rate and Extended Cost
+Place in `tblQuote[EscRate]`:
+
+```excel
+=IF([@BaseRate]="", "", [@BaseRate]*(1+[@EscFactor]))
+```
+
+Place in `tblQuote[ExtendedCost]`:
+
+```excel
+=IF(OR([@EscRate]="", [@Hours]=""), "", [@EscRate]*[@Hours])
+```
+
+---
+
+## 8) Input Controls & Validation
+### 8.1 Data Validation Rules
+- **Parameters[Scenario]**: list `Low,Medium,High`.
+- **Quote_Input[RoleCode]**: dropdown list from `tblRoles[RoleCode]` (filtering to Active roles is optional enhancement).
+- **Quote_Input[Hours]**: numeric, >= 0.
+- **Quote_Input[QuoteYear]**: numeric year (e.g., 2029).
+
+### 8.2 Guardrails (Recommended)
+- Conditional formatting:
+  - Highlight missing `BaseRate` lookups.
+  - Highlight QuoteYear outside maintained escalation year range.
+  - Highlight inactive roles selected.
+
+---
+
+## 9) Reporting & Outputs
+### 9.1 Summary Totals
+`Quote_Summary` should include:
+- **Total Hours**: sum of `tblQuote[Hours]`.
+- **Total Extended Cost**: sum of `tblQuote[ExtendedCost]`.
+- **Extended Cost by QuoteYear**: `SUMIFS` by year.
+
+Example (for a year cell holding 2029):
+
+```excel
+=SUMIFS(tblQuote[ExtendedCost], tblQuote[QuoteYear], A9)
+```
+
+### 9.2 ERP Entry Workflow
+- Estimator reviews `Quote_Summary` totals.
+- Estimator enters totals manually into ERP (no export required).
+
+---
+
+## 10) Diagrams
+
+### 10.1 Context Diagram (High Level)
+```mermaid
+flowchart LR
+  U[Estimator/Admin] -->|Maintain| R[Roles (tblRoles)]
+  U -->|Maintain| E[Escalation (tblEsc)]
+  U -->|Select Scenario/BaseYear| P[Parameters]
+  U -->|Enter Role + Hours| Q[Quote_Input (tblQuote)]
+  R --> Q
+  E --> Q
+  P --> Q
+  Q --> S[Quote_Summary]
+  S -->|Manual Entry| ERP[(ERP System)]
+```
+
+### 10.2 Data Model (Logical)
+```mermaid
+erDiagram
+  TBLROLES ||--o{ TBLQUOTE : prices
+  TBLESC ||--o{ TBLQUOTE : escalates
+
+  TBLROLES {
+    text RoleCode PK
+    text RoleName
+    currency BaseRate
+    text UOM
+    boolean Active
+    text Notes
+  }
+
+  TBLESC {
+    text Scenario
+    int Year
+    percent EscPct
+    text Notes
+  }
+
+  TBLQUOTE {
+    int Line
+    text RoleCode FK
+    number Hours
+    int QuoteYear
+    currency BaseRate
+    percent EscFactor
+    currency EscRate
+    currency ExtendedCost
+    text LineNotes
+  }
+```
+
+### 10.3 Calculation Flow (Compound Escalation)
+```mermaid
+flowchart TD
+  A[User selects Scenario + BaseYear] --> B[User enters QuoteYear, RoleCode, Hours]
+  B --> C[Lookup BaseRate from tblRoles]
+  A --> D[Filter tblEsc for Scenario and BaseYear<Year<=QuoteYear]
+  D --> E[Compute EscFactor = PRODUCT(1+EscPct)-1]
+  C --> F[EscRate = BaseRate*(1+EscFactor)]
+  F --> G[ExtendedCost = EscRate*Hours]
+  G --> H[Roll up totals in Quote_Summary]
+```
+
+---
+
+## 11) Implementation Plan (Step-by-Step)
+### Phase 1 — Build the Data Backbone (Admin)
+1. Create sheets: `Parameters`, `Roles`, `Escalation`, `Quote_Input`, `Quote_Summary`, `README`.
+2. Create `tblRoles` with 14 rows (your current labor categories).
+3. Create `tblEsc` with rows for each Scenario across the year range.
+4. Create named ranges for `Scenario`, `BaseYear`, `DefaultQuoteYear`.
+
+### Phase 2 — Build Quoting UI (Estimator)
+1. Create `tblQuote` with columns listed in Section 6.3.
+2. Add data validation dropdown on `RoleCode`.
+3. Add formulas for BaseRate, EscFactor, EscRate, ExtendedCost.
+4. Add freeze panes and formatting.
+
+### Phase 3 — Add Summary Rollups
+1. Add totals for hours and cost.
+2. Add year-by-year totals using `SUMIFS`.
+3. Add basic checks (e.g., missing BaseRate highlights).
+
+### Phase 4 — QA & Hardening
+1. Validate scenario switching changes EscFactor.
+2. Validate compounding for QuoteYear several years past BaseYear.
+3. Validate behavior when escalation rows are missing.
+
+---
+
+## 12) Test Plan (Acceptance Criteria)
+### 12.1 Core Tests
+- **Scenario Effect Test**: Switching Scenario from Medium to High changes `EscFactor` and totals.
+- **Compounding Test**: With BaseYear=2026 and QuoteYear=2029, EscFactor compounds 2027–2029 values.
+- **Role Lookup Test**: Selecting each of the 14 RoleCodes returns correct BaseRate.
+
+### 12.2 Data Integrity Tests
+- `tblEsc[Year]` is numeric:
+
+```excel
+=ISNUMBER([@Year])
+```
+
+- `tblEsc[EscPct]` values are within expected CPI bounds (recommended): 0%–10%.
+
+---
+
+## 13) Known Failure Modes & Mitigations
+- **Year stored as text/date** → comparisons fail → FILTER returns wrong rows.
+  - Mitigation: enforce numeric Year; add ISNUMBER check.
+- **EscPct entered as 3.25 instead of 3.25%** → huge escalations.
+  - Mitigation: percent formatting + bounds check conditional formatting.
+- **Duplicate Scenario+Year rows** → FILTER returns duplicates → PRODUCT overstated.
+  - Mitigation: uniqueness review; optional helper check with COUNTIFS.
+
+---
+
+## 14) Change Control
+- Maintain a `Changelog` section (could be on README) documenting:
+  - Rate updates (effective date)
+  - CPI assumption updates
+  - Added years / scenarios
+  - Structural formula changes
+
+---
+
+## Appendix A — Recommended Naming Conventions
+- Tables: `tblRoles`, `tblEsc`, `tblQuote`
+- Parameters: `Scenario`, `BaseYear`, `DefaultQuoteYear`
+- Columns: `RoleCode`, `BaseRate`, `EscPct`, `EscFactor`, `EscRate`
+
+---
+
+## Appendix B — Optional Enhancements (Future)
+- Filter role dropdown to Active roles only.
+- Add “effective date” to base rates for rate history.
+- Add a dashboard chart by year/scenario.
+- Add error panel showing missing escalation years.
