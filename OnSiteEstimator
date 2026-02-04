@@ -1,0 +1,313 @@
+Absolutely — here is the **fully updated master SDDD in Markdown format**, with your finalized rule (**Option 3: Manual Travel Day Selection**) fully merged into the correct section.  
+This is a **clean, consolidated document**, ready for distribution or inclusion in a design package.
+
+***
+
+# Software‑Driven Development Document (SDDD)
+
+## Automated Excel Trip Quote Workbook
+
+### MVP + Deferred API Enhancements
+
+**Document Owner:** Business Systems Analyst (Copilot)  
+**Business Owner:** You  
+**Date:** 2026‑02‑04  
+**Status:** Draft – Requirements captured via structured interview
+
+***
+
+# 1. Purpose & Background
+
+## 1.1 Purpose
+
+Develop a structured, rule‑driven, automated Excel workbook to replace a manual spreadsheet used for generating on‑site engineer trip quotes. The workbook will reliably compute labor hours, travel hours, overtime, per diem, meals, and travel‑related expenses according to defined business rules, and produce a summary suitable for ERP input.
+
+## 1.2 Scope
+
+### **In Scope (MVP)**
+
+*   User‑entered trip details
+*   Day‑by‑day work and travel schedule
+*   Manual travel day selection
+*   Overtime calculation
+*   Domestic/Foreign rules for meals
+*   OSD per diem lookup (reference table)
+*   Summary output for ERP input
+*   Audit detail tabs
+
+### **Out of Scope (MVP)**
+
+*   Real‑time airfare/hotel/rental API calls (deferred)
+*   ERP integration (manual entry only)
+*   Automated ingestion of OSD per diem data (manual import yearly)
+
+***
+
+# 2. Business Objectives & Success Criteria
+
+## 2.1 Objectives
+
+*   Reduce quoting time and eliminate manual computational errors.
+*   Standardize per diem, OT, and travel rules across quoting activities.
+*   Produce consistent ERP‑ready summary outputs.
+
+## 2.2 Success Criteria
+
+*   Quote completion time < 10 minutes.
+*   All calculations traceable and auditable.
+*   M\&IE and Lodging rules applied correctly based on travel year and location.
+*   Workbook prevents invalid entries and supports clarity in assumptions.
+
+***
+
+# 3. Stakeholders & Users
+
+*   **Quote/Sales Ops** – primary users
+*   **Engineering Management** – validates assumptions
+*   **Finance** – reviews costing rules
+*   **Travel/Procurement** – provides rate updates
+
+***
+
+# 4. Functional Requirements (MVP)
+
+## 4.1 Trip Setup / Header Inputs
+
+User enters:
+
+*   Trip Name / Quote ID
+*   Customer / Program
+*   Travel Year
+*   Destination Country
+*   Departure Date, Return Date
+*   Labor Rate selection (if multiple rates available)
+*   Billing Rule: *Customer requires per diem? Yes/No*
+
+**Derived:**
+
+*   TripType = Domestic (if USA) / Foreign (otherwise)
+
+***
+
+## 4.2 Work Schedule Inputs (Day-by-day Grid)
+
+Per-day fields:
+
+*   Date (auto-generated)
+*   DayType (auto: weekday/weekend)
+*   WorkHours (user input)
+*   OT calculated automatically
+*   Notes (optional)
+
+***
+
+## 4.3 Travel Hours Model (Final)
+
+### **4.3.1 Travel Hours Assignment (Finalized Rule — Option 3)**
+
+**Decision:** User manually designates which dates are travel days.
+
+### **Fields Added to Schedule Grid:**
+
+*   **TravelDay (Yes/No)** – user selects
+*   **TravelHours (numeric)** – user enters hours for that travel day
+
+### **Rules:**
+
+*   If `TravelDay = Yes`, then `TravelHours > 0` is required.
+*   If `TravelHours > 0` and TravelDay = No → warning.
+*   Travel hours are NOT inferred from departure/return dates.
+*   Travel hours are NOT auto-split across dates.
+*   DayType (weekday/weekend) determines how travel hours aggregate in the summary.
+
+### **Why This Rule Works for You**
+
+*   Handles complex itineraries (overnight flights, multi-stops, long haul).
+*   Allows flexibility for itineraries that span midnight or multiple zones.
+*   Prevents incorrect assumptions by the workbook.
+
+***
+
+## 4.4 Travel Costs (MVP)
+
+### 4.4.1 OSD Per Diem Rules
+
+*   Per diem based on **overnight location**
+*   Uses **travel year** table
+*   Lodging and M\&IE must be **separate**
+*   Per diem table imported manually annually
+
+### 4.4.2 Meals Billing Rule
+
+*   If customer requires per diem → M\&IE = table value
+*   If NOT → Meals billed at fixed daily rate: Domestic vs Foreign
+*   Technician compensation rate can be independent of billed meals rate
+
+### 4.4.3 Airfare / Hotel / Rental Car (Manual MVP)
+
+User manually inputs:
+
+*   Airfare amount
+*   Hotel amount
+*   Rental car amount
+
+*(These become API‑driven in deferred phase.)*
+
+***
+
+# 5. Calculation Rules
+
+## 5.1 Weekday/Weekend
+
+Based strictly on calendar date:
+
+*   Weekday: Mon–Fri
+*   Weekend: Sat/Sun
+
+## 5.2 Overtime
+
+Per-day:
+
+    OT Hours = max(0, WorkHours – 8)
+    Regular Hours = min(WorkHours, 8)
+    OT Premium = OT Hours × 0.5 × BaseHourlyRate  
+
+(This yields total pay at 1.5× for OT hours.)
+
+## 5.3 Travel Hours
+
+Fully controlled by user via TravelDay and TravelHours columns.
+
+## 5.4 Per Diem Calculations
+
+*   Lodging: sum of nightly LodgingRate
+*   M\&IE: sum of daily M\&IERate (rules for first/last day to be confirmed in next phase)
+
+## 5.5 Meals Billing Logic
+
+*   If BillMealsMethod = PerDiem → use OSD table
+*   If BillMealsMethod = Fixed → use fixed Domestic/Foreign meal rate
+
+***
+
+# 6. Data Model & Workbook Structure
+
+## 6.1 Recommended Tabs
+
+1.  **README** – instructions
+2.  **Trip\_Input** – header fields
+3.  **Schedule\_Input** – daily grid (work/travel)
+4.  **Overnights\_Input** – nightly lodging locations
+5.  **Rates\_Config** – labor rates, fixed meals, OT settings
+6.  **PerDiem\_Table** – imported OSD tables
+7.  **Calc\_Engine** – protected
+8.  **Summary\_Output** – ERP-ready breakdown
+9.  **Audit\_Detail** – rollups and traceability
+
+***
+
+# 7. UX / Usability Requirements
+
+*   Inputs clearly marked with yellow shading
+*   Automatically validated date ranges
+*   Red cell warnings for mismatches (travel day/hours, negative hours, etc.)
+*   Protected summary and calc sheets
+
+***
+
+# 8. Security & Versioning
+
+*   Locked formulas
+*   Optional password-protected config tab
+*   Version number stored in “About” section
+*   ChangeLog tab with date/user/description
+
+***
+
+# 9. Non‑Functional Requirements
+
+*   Compatible with Excel O365 Desktop
+*   Recalculates in < 2 seconds
+*   Supports 30-day trips and multi-location per diem
+
+***
+
+# 10. Open Decisions (Pending)
+
+These must be clarified before build:
+
+1.  **Meals per diem partial-day rule**
+    *   First/last travel day = 75%?
+    *   Or full M\&IE always?
+2.  **Fixed meal eligibility days**
+    *   Count travel days or only work days?
+3.  **Labor rate model**
+    *   Single labor rate per trip or per tech?
+
+***
+
+# 11. Deferred Features — API Enhancements
+
+## 11.1 Flight Search API (Amadeus)
+
+*   Inputs: Origin, Destination, Depart/Return Dates
+*   Return: Top 5 options (duration, price, stops)
+*   User chooses “quoted” option
+*   Perfect for your “shortest flight at highest price” strategy
+
+## 11.2 Rental Car Rate API
+
+*   Future integration with Amadeus Car Rental APIs
+
+## 11.3 OSD Per Diem Automation
+
+*   Not available as API
+*   Annual ingestion remains correct approach
+
+## 11.4 Excel Integration Method (Power Query)
+
+*   Using REST/JSON queries
+*   Authorization headers supplied in M code
+*   Connection set to “Anonymous” to allow headers
+
+***
+
+# 12. Acceptance Criteria
+
+A trip quote is successful when:
+
+*   All required fields entered
+*   Day-by-day sheet has no validation errors
+*   Per diem lookup is correct for travel year and location
+*   Summary\_Output totals reconcile with details
+*   Workbook produces ERP-ready line items
+
+***
+
+# 13. Implementation Plan
+
+## Phase 1 — MVP
+
+*   Build structures, validation, calc logic
+*   Implement per diem engine
+
+## Phase 2 — Hardening
+
+*   Add audit views and export-ready formatting
+
+## Phase 3 — API Integrations (Follow‑On)
+
+*   Flight + car rental pricing/duration
+*   Possible proxy service if OAuth issues occur
+
+***
+
+# ✔ Your SDDD has been successfully updated.
+
+If you want, I can now create:
+
+*   A **Project Plan (Gantt)** for building this
+*   A **Wireframe** of the Excel tabs
+*   Or begin creating the **actual Excel workbook** structure via Python in this environment.
+
+What would you like next?
